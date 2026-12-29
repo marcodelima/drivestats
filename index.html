@@ -352,6 +352,13 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             .ds-sheet-bg{align-items:center;padding:12px}
             .ds-duas{grid-template-columns:260px minmax(0,1fr)}
         }
+        /* seletor de veículo no celular: caixa fixa, letra se ajusta ao nome */
+        @media (max-width:639px){
+            header>div>div:last-child{flex-wrap:nowrap !important}
+            #selectVeiculoHeader{flex:1 1 0 !important;width:0;min-width:0;height:40px;padding:0 4px 0 10px !important;text-overflow:ellipsis}
+            header>div>div:last-child>button{flex:none;height:40px}
+            header button[onclick="mudarAba('ComoUsar')"]{display:none !important} /* o Guia já está em "Mais" */
+        }
     </style>
 </head>
 <body class="min-h-screen flex flex-col font-sans pb-20 sm:pb-24">
@@ -4947,10 +4954,38 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
         const renderizarAppBase = renderizarApp;
         renderizarApp = function () {
             renderizarAppBase();
+            ajustarSeletorVeiculo();
             renderizarLembretes();
             renderizarHistorico();
             if (!document.getElementById('abaVisaoGeral').classList.contains('hidden') && subInicio === 'resumo') renderizarDivisao();
         };
+
+        function ajustarSeletorVeiculo() {
+            const sel = document.getElementById('selectVeiculoHeader');
+            const opcao = sel && sel.options[sel.selectedIndex];
+            if (!opcao) return;
+            sel.style.fontSize = '';
+            // no celular a placa sai da caixa (ela já aparece no cartão logo abaixo), salvo se houver nomes repetidos
+            for (const o of sel.options) {
+                o.dataset.completo = o.dataset.completo || o.textContent;
+                const curto = o.dataset.completo.replace(/\s*\([^()]*\)$/, '');
+                const repetido = db.veiculos.filter(v => v.nome === db.veiculos.find(x => String(x.id) === o.value)?.nome).length > 1;
+                const texto = window.innerWidth < 640 && !repetido ? curto : o.dataset.completo;
+                if (o.textContent !== texto) o.textContent = texto;
+            }
+            if (window.innerWidth >= 640) return;
+            const estilo = getComputedStyle(sel);
+            const livre = sel.clientWidth - parseFloat(estilo.paddingLeft) - parseFloat(estilo.paddingRight) - 24; // 24 = seta
+            const ctx = document.createElement('canvas').getContext('2d');
+            let px = 14;
+            for (; px > 11; px -= 0.5) {
+                ctx.font = `${estilo.fontWeight} ${px}px ${estilo.fontFamily}`;
+                if (ctx.measureText(opcao.textContent).width <= livre) break;
+            }
+            sel.style.fontSize = px + 'px';
+        }
+        new ResizeObserver(() => ajustarSeletorVeiculo()).observe(document.getElementById('selectVeiculoHeader'));
+        if (document.fonts) document.fonts.ready.then(ajustarSeletorVeiculo);
     </script>
 </body>
 </html>
