@@ -2,7 +2,7 @@
 <html lang="pt-BR" class="overflow-x-hidden">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DriveStats – Controle de combustível e manutenção para carro e moto</title>
     <meta name="description" content="Registre abastecimentos, manutenções e despesas e acompanhe lembretes e custo por km. Gratuito, sem cadastro, com os dados guardados com você.">
     <link rel="canonical" href="https://marcodelima.github.io/drivestats/">
@@ -372,6 +372,11 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             header button[onclick="mudarAba('ComoUsar')"]{display:none !important} /* o Guia já está em "Mais" */
         }
     </style>
+    <style>
+        /* iPhone: campos com 16px evitam o zoom automático ao tocar, sem bloquear o zoom do usuário */
+        @supports (-webkit-touch-callout:none){input,textarea,select:not(#selectVeiculoHeader){font-size:16px !important}}
+    </style>
+    <style>.ds-erro{border-color:#f87171 !important;box-shadow:0 0 0 1px #f87171;color:#fecaca !important}</style>
 </head>
 <body class="min-h-screen flex flex-col font-sans pb-20 sm:pb-24">
 
@@ -466,7 +471,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                 <div class="bg-gray-900/90 border border-gray-800 p-3 rounded-xl shadow">
                     <span class="text-[11px] text-gray-400 flex items-center gap-1"><i class="fa-solid fa-wallet text-blue-400"></i> Custo Total/km</span>
                     <p id="statCustoTotalKm" class="text-lg sm:text-xl font-bold text-blue-300 mt-1">R$ 0,00</p>
-                    <span class="text-[10px] text-gray-500">Operacional TCO</span>
+                    <span class="text-[10px] text-gray-500">Tudo incluído (TCO)</span>
                 </div>
                 <div class="bg-gray-900/90 border border-gray-800 p-3 rounded-xl shadow">
                     <span class="text-[11px] text-gray-400 flex items-center gap-1"><i class="fa-solid fa-receipt text-emerald-400"></i> Gasto Total</span>
@@ -1018,7 +1023,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                             <h3 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
                                 <i class="fa-solid fa-database text-emerald-400"></i> Armazenamento Privado & Sincronização (.TXT / Google Drive)
                             </h3>
-                            <p class="text-xs text-gray-400">Seus dados nunca vão para servidores externos: tudo é salvo direto no arquivo <code class="text-emerald-300">drivestats_db.txt</code>.</p>
+                            <p class="text-xs text-gray-400">Seus dados não vão para um servidor do DriveStats: ficam neste navegador ou, se você vincular, no arquivo <code class="text-emerald-300">drivestats_db.txt</code>.</p>
                         </div>
                     </div>
                     <button onclick="vincularArquivoTXT()" class="self-start sm:self-auto bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 border border-emerald-500/40 px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5">
@@ -1061,7 +1066,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-4 pt-3 border-t border-gray-800/80 text-xs">
                         <div class="bg-gray-900/70 p-2.5 rounded-lg border border-gray-800">
                             <span class="font-bold text-yellow-300 block mb-0.5"><i class="fa-solid fa-circle-dot mr-1"></i> Modo Demonstrativo</span>
-                            <p class="text-[11px] text-gray-400">Ao abrir sem arquivo vinculado, o app exibe 4 veículos de exemplo para você explorar livremente.</p>
+                            <p class="text-[11px] text-gray-400">Ao abrir sem arquivo vinculado, o app oferece “Começar do zero” ou uma demonstração com veículos de exemplo. Sem TXT, os dados ficam salvos neste navegador.</p>
                         </div>
                         <div class="bg-gray-900/70 p-2.5 rounded-lg border border-gray-800">
                             <span class="font-bold text-emerald-400 block mb-0.5"><i class="fa-solid fa-link mr-1"></i> Vincular TXT</span>
@@ -1811,6 +1816,177 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             subabaAtiva: 'consumo'
         };
 
+        // ---- formatação em pt-BR
+        function nf(v, casas) { return Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas }); }
+        function reaisPorKm(v, casas = 2) { return v > 0 ? `R$ ${nf(v, casas)}` : 'Sem dados'; }
+
+        // Custo total por km: só entra o que foi gasto no trecho medido (entre tanques cheios).
+        // O primeiro tanque fica de fora, pois abastece o trecho seguinte.
+        function custoTotalPorKm(ciclos) {
+            let custo = 0, km = 0;
+            for (const id of new Set(ciclos.map(c => c.veiculoId))) {
+                const grupo = ciclos.filter(c => c.veiculoId === id);
+                const primeiro = grupo.reduce((a, b) => (b.odometroInicio < a.odometroInicio ? b : a));
+                const partida = db.abastecimentos.find(a => a.veiculoId === id && Number(a.odometro) === Number(primeiro.odometroInicio) && a.tanqueCheio !== false);
+                const inicio = partida ? partida.data : primeiro.data;
+                const fim = grupo.map(c => c.data).sort().pop();
+                const dentro = r => r.veiculoId === id && r.data >= inicio && r.data <= fim;
+                custo += grupo.reduce((t, c) => t + c.valorConsumido, 0);
+                custo += db.manutencoes.filter(dentro).reduce((t, m) => t + (m.itens || []).reduce((x, i) => x + (Number(i.valor) || 0), 0), 0);
+                custo += (db.despesasExtras || []).filter(dentro).reduce((t, d) => t + (Number(d.valor) || 0), 0);
+                km += grupo.reduce((t, c) => t + c.kmPercorrido, 0);
+            }
+            return km > 0 ? custo / km : 0;
+        }
+
+        // ---- Leitor de cupom por foto (Tesseract.js, roda no próprio aparelho) ----
+        const PASTA_OCR = 'vendor/tesseract/';
+
+        function carregarTesseract() {
+            if (window.Tesseract) return Promise.resolve();
+            return new Promise((ok, falha) => {
+                const sc = document.createElement('script');
+                sc.src = PASTA_OCR + 'tesseract.min.js';
+                sc.onload = ok;
+                sc.onerror = () => { sc.remove(); falha(new Error('arquivos do leitor não encontrados')); };
+                document.head.appendChild(sc);
+            });
+        }
+
+        // Cinza, ampliado; "limpo" remove sombra e fundo comparando cada ponto com a vizinhança
+        function prepararFoto(img, limpo) {
+            const escala = Math.min(5, Math.max(1600, Math.min(img.width, 2000)) / img.width);
+            const c = document.createElement('canvas');
+            c.width = Math.round(img.width * escala); c.height = Math.round(img.height * escala);
+            const x = c.getContext('2d', { willReadFrequently: true });
+            x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
+            const dados = x.getImageData(0, 0, c.width, c.height), p = dados.data;
+            const W = c.width, H = c.height, cinza = new Uint8Array(W * H);
+            for (let i = 0; i < cinza.length; i++) cinza[i] = (p[i * 4] * 299 + p[i * 4 + 1] * 587 + p[i * 4 + 2] * 114) / 1000;
+            // estica o contraste, descartando 1% de cada ponta
+            const hist = new Array(256).fill(0); for (const v of cinza) hist[v]++;
+            let min = 0, max = 255, soma1 = 0, soma2 = 0;
+            while (min < 255 && (soma1 += hist[min]) < cinza.length * 0.01) min++;
+            while (max > 0 && (soma2 += hist[max]) < cinza.length * 0.01) max--;
+            if (max > min) for (let i = 0; i < cinza.length; i++) cinza[i] = Math.max(0, Math.min(255, (cinza[i] - min) * 255 / (max - min)));
+            let saida = cinza;
+            if (limpo) {
+                const soma = new Float64Array((W + 1) * (H + 1));
+                for (let y = 0; y < H; y++) { let l = 0; for (let i = 0; i < W; i++) { l += cinza[y * W + i]; soma[(y + 1) * (W + 1) + i + 1] = soma[y * (W + 1) + i + 1] + l; } }
+                saida = new Uint8Array(W * H);
+                const r = 30;
+                for (let y = 0; y < H; y++) for (let i = 0; i < W; i++) {
+                    const a = Math.max(0, i - r), b = Math.min(W, i + r + 1), t = Math.max(0, y - r), u = Math.min(H, y + r + 1);
+                    const fundo = (soma[u * (W + 1) + b] - soma[t * (W + 1) + b] - soma[u * (W + 1) + a] + soma[t * (W + 1) + a]) / ((b - a) * (u - t));
+                    saida[y * W + i] = Math.max(0, Math.min(255, 255 - (fundo - cinza[y * W + i]) * 2));
+                }
+            }
+            for (let i = 0; i < saida.length; i++) { p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = saida[i]; p[i * 4 + 3] = 255; }
+            x.putImageData(dados, 0, 0);
+            return c;
+        }
+
+        function extrairCupom(texto) {
+            const n = s => parseFloat(s.replace(',', '.'));
+            const d = texto.match(/\b([0-3]\d)\/([01]\d)\/(20\d\d)\b/);
+            const r = { data: d ? `${d[3]}-${d[2]}-${d[1]}` : null, litros: null, preco: null, total: null, confere: false, combustivel: null };
+            if (/etanol|[aá]lcool/i.test(texto)) r.combustivel = 'etanol';
+            else if (/diesel/i.test(texto)) r.combustivel = 'diesel';
+            else if (/aditiv|v-?power|grid|podium/i.test(texto)) r.combustivel = 'gasolina_aditivada';
+            else if (/gasolina/i.test(texto)) r.combustivel = 'gasolina_comum';
+
+            const nums = [...texto.matchAll(/\d{1,4}[.,]\d{1,3}/g)].map(m => ({ v: n(m[0]), d: m[0].split(/[.,]/)[1].length }));
+            const inteiros = [...texto.matchAll(/(?<![\d.,\/:-])([1-9]\d?)(?![\d.,\/:-])/g)].map(m => ({ v: +m[1], d: 0 }));
+            const precos = nums.filter(a => a.d >= 2 && a.v >= 2 && a.v <= 12), totais = nums.filter(a => a.d === 2 && a.v > 0);
+            let melhor = null;
+            for (const q of [...nums, ...inteiros]) for (const p of precos) for (const t of totais) {
+                if (q === p || q === t || p === t || q.v <= 0) continue;
+                const erro = Math.abs(q.v * p.v - t.v);
+                if (erro > 0.015 || (q.d === 0 && p.d !== 3)) continue; // quantidade inteira só vale com preço de bomba (3 casas)
+                const pontos = totais.filter(a => a.v === t.v).length * 3 + (q.d === 3 ? 1 : 0) + (p.d === 3 ? 1.5 : 0) - (q.d === 0 ? 2 : 0) - erro * 50;
+                if (!melhor || pontos > melhor.pontos) melhor = { q: q.v, p: p.v, t: t.v, pontos };
+            }
+            if (melhor) return { ...r, litros: melhor.q, preco: melhor.p, total: melhor.t, confere: true };
+
+            // sem conjunto que feche: aproveita o que der, para a pessoa conferir
+            const linhaTotal = texto.split('\n').find(l => /total|valor a pagar/i.test(l) && /\d+[.,]\d{2}\b/.test(l));
+            if (linhaTotal) r.total = n(linhaTotal.match(/\d+[.,]\d{2}\b/g).pop());
+            const preco = precos.find(a => a.d === 3); if (preco) r.preco = preco.v;
+            const litros = nums.find(a => a.d === 3 && a !== preco && a.v > 0.5 && a.v < 200); if (litros) r.litros = litros.v;
+            return r;
+        }
+
+        function conferirAbast() {
+            const ids = ['inpAbastLitros', 'inpAbastPreco', 'inpAbastTotal'];
+            const campos = ids.map(i => document.getElementById(i));
+            if (campos.some(c => !c)) return true;
+            const [l, p, t] = campos.map(c => parseFloat(c.value));
+            const revisando = campos[0].dataset.cupom === '1';
+            const completos = [l, p, t].every(Number.isFinite);
+            const bate = completos && Math.abs(l * p - t) <= 0.02;
+            const erro = (completos && !bate) || (revisando && !completos);
+            campos.forEach(c => c.classList.toggle('ds-erro', erro));
+            const aviso = document.getElementById('avisoCupom');
+            if (aviso) {
+                if (erro) { aviso.textContent = completos ? `Não confere: ${nf(l, 3)} × R$ ${nf(p, 3)} = R$ ${nf(l * p, 2)}, e o total informado é R$ ${nf(t, 2)}.` : 'Faltam valores: complete os campos em vermelho olhando o cupom.'; aviso.className = 'ds-vencido'; }
+                else if (revisando) { aviso.textContent = 'Litros × preço confere com o total. Compare com o cupom e informe o odômetro.'; aviso.className = 'ds-ok'; }
+                else aviso.textContent = '';
+            }
+            return !erro;
+        }
+
+        // Depois de ler um cupom, corrigir um campo não recalcula os outros: eles vieram do papel
+        function editarValorAbast(campo) {
+            if (document.getElementById('inpAbastLitros').dataset.cupom !== '1') recalcularValoresAbast(campo);
+            conferirAbast();
+        }
+
+        async function lerCupom(entrada) {
+            const arquivo = entrada.files[0];
+            entrada.value = '';
+            if (!arquivo) return;
+            const aviso = document.getElementById('avisoCupom'), botao = document.getElementById('btnLerCupom');
+            const dizer = t => { aviso.textContent = t; aviso.className = 'text-gray-400'; };
+            const marca = document.getElementById('inpAbastLitros');
+            let leitor;
+            botao.disabled = true;
+            try {
+                dizer('Preparando o leitor (na primeira vez baixa alguns MB)...');
+                await carregarTesseract();
+                const base = new URL(PASTA_OCR, location.href).href;
+                leitor = await Tesseract.createWorker('por', 1, { workerPath: base + 'worker.min.js', corePath: base.replace(/\/$/, ''), langPath: base.replace(/\/$/, '') });
+                const url = URL.createObjectURL(arquivo), img = new Image();
+                img.src = url;
+                await img.decode();
+                URL.revokeObjectURL(url);
+                let melhor = null, data = null, combustivel = null;
+                for (const [limpo, modo] of [[false, '3'], [true, '3'], [false, '6'], [true, '6']]) {
+                    if (!marca.isConnected) return; // formulário fechado
+                    dizer('Lendo o cupom...');
+                    await leitor.setParameters({ tessedit_pageseg_mode: modo });
+                    const r = extrairCupom((await leitor.recognize(prepararFoto(img, limpo))).data.text);
+                    data = data || r.data; combustivel = combustivel || r.combustivel;
+                    const nota = x => (x.confere ? 10 : 0) + [x.litros, x.preco, x.total].filter(v => v !== null).length;
+                    if (!melhor || nota(r) > nota(melhor)) melhor = r;
+                    if (melhor.confere && data) break;
+                }
+                if (!marca.isConnected) return;
+                const por = (id, v) => { document.getElementById(id).value = v === null ? '' : v; };
+                marca.dataset.cupom = '1';
+                por('inpAbastLitros', melhor.litros); por('inpAbastPreco', melhor.preco); por('inpAbastTotal', melhor.total);
+                if (data) por('inpAbastData', data);
+                if (combustivel) por('inpAbastCombustivel', combustivel);
+                conferirAbast();
+                if (!data) aviso.textContent += ' A data não foi lida: confira.';
+            } catch (e) {
+                console.error(e);
+                dizer(location.protocol === 'file:' ? 'A leitura por foto só funciona no site publicado (https).' : 'Não foi possível ler o cupom. Verifique a conexão e a pasta vendor/tesseract, ou digite os valores.');
+            } finally {
+                botao.disabled = false;
+                if (leitor) leitor.terminate();
+            }
+        }
+
         function dataLocalISO(data = new Date()) {
             const ano = data.getFullYear();
             const mes = String(data.getMonth() + 1).padStart(2, '0');
@@ -2470,6 +2646,8 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             mudarAba('ComoUsar');
         }
 
+        if (window.Chart) Chart.defaults.locale = 'pt-BR';
+
         function atualizarSeletorVeiculos() {
             const select = document.getElementById('selectVeiculoHeader');
             if (!select) return;
@@ -2478,7 +2656,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                 const opt = document.createElement('option');
                 opt.value = v.id;
                 const tagEv = isVeiculoEletrico(v) ? ' ⚡' : '';
-                opt.textContent = `${v.nome}${tagEv} (${v.placa})`;
+                opt.textContent = `${v.nome}${tagEv}${v.placa ? ` (${v.placa})` : ''}`;
                 if (v.id === db.veiculoAtivoId) opt.selected = true;
                 select.appendChild(opt);
             });
@@ -2578,7 +2756,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                                 <i class="fa-solid ${iconeTipo}"></i> ${esc(labelTipo)} ${isEv ? '⚡' : ''}${veiculo.uso === 'aplicativo' ? ' • Aplicativo' : veiculo.uso === 'frete' ? ' • Frete' : ''}
                             </span>
                             <h2 class="text-lg font-extrabold text-white mt-1">${esc(veiculo.nome)}</h2>
-                            <p class="text-xs text-gray-400">${esc(veiculo.modelo)} • Placa: <span class="text-gray-200 font-mono">${esc(veiculo.placa)}</span>${bateriaInfo}</p>
+                            <p class="text-xs text-gray-400">${esc(veiculo.modelo)} • Placa: <span class="text-gray-200 font-mono">${esc(veiculo.placa || '—')}</span>${bateriaInfo}</p>
                         </div>
                         <div class="text-right">
                             <span class="text-xs text-gray-400 block">Calibragem</span>
@@ -2609,7 +2787,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             const mediaConsumo = litrosCheios > 0 ? (kmCheios / litrosCheios) : 0;
 
             const custoCombKm = kmCheios > 0 ? (ciclos.reduce((s, c) => s + c.valorConsumido, 0) / kmCheios) : 0;
-            const custoTotalKm = kmCheios > 0 ? (gastoTotal / kmCheios) : 0;
+            const custoTotalKm = custoTotalPorKm(ciclos);
 
             const margemKm = Number(db.configuracoes?.margemAlertaKm) || 500;
             const margemDias = Number(db.configuracoes?.margemAlertaDias) || 15;
@@ -2637,15 +2815,15 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             const totalVencidas = qtdAvisosVencidos + qtdPrevVencidas;
             const totalAvisosAtivos = avisos.length + qtdPrevAlerta;
 
-            document.getElementById('statOdometro').textContent = `${veiculo.odometro.toLocaleString()} km`;
+            document.getElementById('statOdometro').textContent = `${veiculo.odometro.toLocaleString('pt-BR')} km`;
             document.getElementById('statGastoTotal').textContent = 'R$ ' + gastoTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
             document.getElementById('statGastoMesAtual').textContent = 'Mês: R$ ' + gastoMesAtual.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
             document.getElementById('statQtdAlertas').textContent = totalAvisosAtivos;
             document.getElementById('statQtdPrevVencidas').textContent = `${totalVencidas} vencida(s)`;
-            document.getElementById('statMediaConsumo').textContent = mediaConsumo > 0 ? `${mediaConsumo.toFixed(1)} ${unConsumo}` : `0.0 ${unConsumo}`;
-            document.getElementById('statCustoCombKm').textContent = `R$ ${custoCombKm.toFixed(2)} / km`;
-            document.getElementById('statCustoComb100Km').textContent = `R$ ${(custoCombKm * 100).toFixed(2)} / 100 km`;
-            document.getElementById('statCustoTotalKm').textContent = `R$ ${custoTotalKm.toFixed(2)} / km`;
+            document.getElementById('statMediaConsumo').textContent = mediaConsumo > 0 ? `${nf(mediaConsumo, 1)} ${unConsumo}` : 'Sem dados';
+            document.getElementById('statCustoCombKm').textContent = custoCombKm > 0 ? `${reaisPorKm(custoCombKm)} / km` : 'Sem dados';
+            document.getElementById('statCustoComb100Km').textContent = custoCombKm > 0 ? `R$ ${nf(custoCombKm * 100, 2)} / 100 km` : '';
+            document.getElementById('statCustoTotalKm').textContent = custoTotalKm > 0 ? `${reaisPorKm(custoTotalKm)} / km` : 'Sem dados';
 
             const anomalia = DriveStatsAnalytics.detectarAnomalia(ciclos, db.configuracoes?.limiteAnomaliaConsumoPct || 10);
             const boxAnomalia = document.getElementById('secaoAnomaliaConsumo');
@@ -2656,9 +2834,9 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         <div class="flex items-start gap-3 text-xs">
                             <span class="text-amber-400 text-lg mt-0.5"><i class="fa-solid fa-triangle-exclamation"></i></span>
                             <div class="space-y-1">
-                                <h4 class="font-bold text-amber-300">Variação Expressiva de Consumo Detectada (${anomalia.tipo === 'queda' ? 'Queda' : 'Aumento'} de ${anomalia.variacaoPct.toFixed(1)}%)</h4>
+                                <h4 class="font-bold text-amber-300">Variação Expressiva de Consumo Detectada (${anomalia.tipo === 'queda' ? 'Queda' : 'Aumento'} de ${nf(anomalia.variacaoPct, 1)}%)</h4>
                                 <p class="text-gray-300 leading-relaxed">
-                                    O ciclo mais recente registrou <strong>${anomalia.consumoAtual.toFixed(1)} ${unConsumo}</strong> contra a média recente de <strong>${anomalia.mediaBase.toFixed(1)} ${unConsumo}</strong> (amostra de ${anomalia.qtdBase} ciclos). 
+                                    O ciclo mais recente registrou <strong>${nf(anomalia.consumoAtual, 1)} ${unConsumo}</strong> contra a média recente de <strong>${nf(anomalia.mediaBase, 1)} ${unConsumo}</strong> (amostra de ${anomalia.qtdBase} ciclos). 
                                     <span class="text-gray-400">Nota: Fatores como tráfego intenso, temperatura ambiente, modo de condução ou pneus descalibrados influenciam a eficiência.</span>
                                 </p>
                             </div>
@@ -2839,15 +3017,15 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             const menorPrecoObj = precosLitro.length ? precosLitro.reduce((min, p) => p.preco < min.preco ? p : min, precosLitro[0]) : null;
             const maiorPrecoObj = precosLitro.length ? precosLitro.reduce((max, p) => p.preco > max.preco ? p : max, precosLitro[0]) : null;
 
-            document.getElementById('anStatConsumoMedio').textContent = consumoMedio > 0 ? `${consumoMedio.toFixed(1)} ${unCons}` : `0.0 ${unCons}`;
-            document.getElementById('anStatMelhorConsumo').textContent = melhorConsumo > 0 ? `${melhorConsumo.toFixed(1)} ${unCons}` : '-';
-            document.getElementById('anStatMelhorConsumoData').textContent = melhorData !== '-' ? `Em ${melhorData}` : 'Sem ciclos';
-            document.getElementById('anStatPiorConsumo').textContent = piorConsumo > 0 ? `${piorConsumo.toFixed(1)} ${unCons}` : '-';
-            document.getElementById('anStatPiorConsumoData').textContent = piorData !== '-' ? `Em ${piorData}` : 'Sem ciclos';
-            document.getElementById('anStatPrecoMedioLitro').textContent = precoMedio > 0 ? `R$ ${precoMedio.toFixed(3)}` : 'R$ 0,00';
-            document.getElementById('anStatMenorPrecoLitro').textContent = menorPrecoObj ? `R$ ${menorPrecoObj.preco.toFixed(3)}` : '-';
+            document.getElementById('anStatConsumoMedio').textContent = consumoMedio > 0 ? `${nf(consumoMedio, 1)} ${unCons}` : 'Sem dados';
+            document.getElementById('anStatMelhorConsumo').textContent = melhorConsumo > 0 ? `${nf(melhorConsumo, 1)} ${unCons}` : '-';
+            document.getElementById('anStatMelhorConsumoData').textContent = melhorData !== '-' ? `Em ${dataBR(melhorData)}` : 'Sem ciclos';
+            document.getElementById('anStatPiorConsumo').textContent = piorConsumo > 0 ? `${nf(piorConsumo, 1)} ${unCons}` : '-';
+            document.getElementById('anStatPiorConsumoData').textContent = piorData !== '-' ? `Em ${dataBR(piorData)}` : 'Sem ciclos';
+            document.getElementById('anStatPrecoMedioLitro').textContent = precoMedio > 0 ? `R$ ${nf(precoMedio, 3)}` : 'R$ 0,00';
+            document.getElementById('anStatMenorPrecoLitro').textContent = menorPrecoObj ? `R$ ${nf(menorPrecoObj.preco, 3)}` : '-';
             document.getElementById('anStatMenorPrecoPosto').textContent = menorPrecoObj ? menorPrecoObj.posto : '-';
-            document.getElementById('anStatMaiorPrecoLitro').textContent = maiorPrecoObj ? `R$ ${maiorPrecoObj.preco.toFixed(3)}` : '-';
+            document.getElementById('anStatMaiorPrecoLitro').textContent = maiorPrecoObj ? `R$ ${nf(maiorPrecoObj.preco, 3)}` : '-';
             document.getElementById('anStatMaiorPrecoPosto').textContent = maiorPrecoObj ? maiorPrecoObj.posto : '-';
 
             const elCompConsumo = document.getElementById('anStatConsumoMedioComp');
@@ -2855,7 +3033,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                 if (filtroAnaliseEstado.compararPeriodoAnterior && consumoMedioAnt > 0) {
                     const diffPct = ((consumoMedio - consumoMedioAnt) / consumoMedioAnt) * 100;
                     const cor = diffPct >= 0 ? 'text-emerald-400' : 'text-red-400';
-                    elCompConsumo.innerHTML = `<span class="${cor}">${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(1)}% vs anterior (${consumoMedioAnt.toFixed(1)})</span>`;
+                    elCompConsumo.innerHTML = `<span class="${cor}">${diffPct >= 0 ? '+' : ''}${nf(diffPct, 1)}% vs anterior (${nf(consumoMedioAnt, 1)})</span>`;
                 } else elCompConsumo.innerHTML = '';
             }
 
@@ -2919,7 +3097,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                                 <span class="font-bold text-white">${i + 1}. ${esc(r.nome)}</span>
                                 <span class="text-gray-400 block text-[10px]">${r.qtd} registro(s)</span>
                             </div>
-                            <span class="font-mono font-bold ${i === 0 ? 'text-emerald-400' : 'text-gray-200'}">R$ ${r.media.toFixed(3)}/${unQtd}</span>
+                            <span class="font-mono font-bold ${i === 0 ? 'text-emerald-400' : 'text-gray-200'}">R$ ${nf(r.media, 3)}/${unQtd}</span>
                         </div>
                     `).join('');
                 }
@@ -2943,11 +3121,11 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         cardFlex.innerHTML = `
                             <div class="p-3 rounded-xl border bg-cyan-950/30 border-cyan-500/50 text-cyan-200 space-y-2">
                                 <div class="flex justify-between items-center">
-                                    <span class="font-bold">Economia na Recarga AC: ${economiaPct.toFixed(1)}%</span>
+                                    <span class="font-bold">Economia na Recarga AC: ${nf(economiaPct, 1)}%</span>
                                     <span class="font-extrabold px-2 py-0.5 rounded bg-black/40 text-[10px] text-emerald-300">AC MAIS ECONÔMICA</span>
                                 </div>
                                 <p class="text-gray-300 leading-relaxed text-[11px]">
-                                    Tarifa média AC (Residencial/Lenta): <strong>R$ ${tarifaAC.toFixed(3)}/kWh</strong> | DC (Eletroposto Rápido): <strong>R$ ${tarifaDC.toFixed(3)}/kWh</strong>.
+                                    Tarifa média AC (Residencial/Lenta): <strong>R$ ${nf(tarifaAC, 3)}/kWh</strong> | DC (Eletroposto Rápido): <strong>R$ ${nf(tarifaDC, 3)}/kWh</strong>.
                                 </p>
                             </div>
                         `;
@@ -2973,11 +3151,11 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         cardFlex.innerHTML = `
                             <div class="p-3 rounded-xl border ${compensaEtanol ? 'bg-emerald-950/30 border-emerald-500/50 text-emerald-300' : 'bg-blue-950/30 border-blue-500/50 text-blue-300'} space-y-2">
                                 <div class="flex justify-between items-center">
-                                    <span class="font-bold">Relação Etanol/Gasolina: ${razao.toFixed(1)}%</span>
+                                    <span class="font-bold">Relação Etanol/Gasolina: ${nf(razao, 1)}%</span>
                                     <span class="font-extrabold px-2 py-0.5 rounded bg-black/40 text-[10px]">${compensaEtanol ? 'ETANOL VANTAJOSO' : 'GASOLINA VANTAJOSA'}</span>
                                 </div>
                                 <p class="text-gray-300 leading-relaxed text-[11px]">
-                                    Preço médio Gasolina: <strong>R$ ${precoGas.toFixed(3)}</strong> | Etanol: <strong>R$ ${precoEta.toFixed(3)}</strong>.
+                                    Preço médio Gasolina: <strong>R$ ${nf(precoGas, 3)}</strong> | Etanol: <strong>R$ ${nf(precoEta, 3)}</strong>.
                                 </p>
                             </div>
                         `;
@@ -3010,29 +3188,29 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             const totalExtras = somaValor(despesasPeriodo);
             const totalDespesas = totalCombustivel + totalPreventiva + totalCorretiva + totalPneus + totalDocumentacao + totalOutros + totalExtras;
             const kmRodados = ciclos.reduce((s, c) => s + c.kmPercorrido, 0);
-            const custoTotalKm = kmRodados > 0 ? (totalDespesas / kmRodados) : 0;
+            const custoTotalKm = custoTotalPorKm(ciclos);
 
             let totalDespAnt = abastsAnt.reduce((s, a) => s + (Number(a.valorTotal) || 0), 0);
             manutsAnt.forEach(m => (m.itens || []).forEach(i => totalDespAnt += (Number(i.valor) || 0)));
             totalDespAnt += somaValor(despesasAnteriores);
             const kmRodadosAnt = ciclosAnt.reduce((s, c) => s + c.kmPercorrido, 0);
-            const custoTotalKmAnt = kmRodadosAnt > 0 ? (totalDespAnt / kmRodadosAnt) : 0;
+            const custoTotalKmAnt = custoTotalPorKm(ciclosAnt);
 
             const mesesAtivos = Math.max(1, new Set([...abasts, ...manuts, ...despesasPeriodo].map(r => (r.data || '').slice(0, 7))).size);
             const mediaMensal = totalDespesas / mesesAtivos;
 
             let maiorValor = 0, maiorDesc = '-';
-            abasts.forEach(a => { if (a.valorTotal > maiorValor) { maiorValor = a.valorTotal; maiorDesc = `${isEv ? 'Recarga' : 'Abast.'} ${a.litros}${isEv ? ' kWh' : 'L'} (${a.data})`; } });
+            abasts.forEach(a => { if (a.valorTotal > maiorValor) { maiorValor = a.valorTotal; maiorDesc = `${isEv ? 'Recarga' : 'Abast.'} ${a.litros}${isEv ? ' kWh' : 'L'} (${dataBR(a.data)})`; } });
             manuts.forEach(m => {
-                (m.itens || []).forEach(it => { if (it.valor > maiorValor) { maiorValor = it.valor; maiorDesc = `${it.nome} (${m.data})`; } });
+                (m.itens || []).forEach(it => { if (it.valor > maiorValor) { maiorValor = it.valor; maiorDesc = `${it.nome} (${dataBR(m.data)})`; } });
             });
 
-            despesasPeriodo.forEach(d => { if (num(d.valor) > maiorValor) { maiorValor = num(d.valor); maiorDesc = `${CAT_DESPESA[d.categoria] || 'Despesa'} (${d.data})`; } });
+            despesasPeriodo.forEach(d => { if (num(d.valor) > maiorValor) { maiorValor = num(d.valor); maiorDesc = `${CAT_DESPESA[d.categoria] || 'Despesa'} (${dataBR(d.data)})`; } });
 
-            document.getElementById('anStatCustoTotalKm').textContent = `R$ ${custoTotalKm.toFixed(2)} / km`;
-            document.getElementById('anStatCusto100Km').textContent = `R$ ${(custoTotalKm * 100).toFixed(2)} / 100 km`;
-            document.getElementById('anStatMediaMensalGasto').textContent = `R$ ${mediaMensal.toFixed(2)}`;
-            document.getElementById('anStatMaiorDespesa').textContent = `R$ ${maiorValor.toFixed(2)}`;
+            document.getElementById('anStatCustoTotalKm').textContent = custoTotalKm > 0 ? `${reaisPorKm(custoTotalKm)} / km` : 'Sem dados';
+            document.getElementById('anStatCusto100Km').textContent = custoTotalKm > 0 ? `R$ ${nf(custoTotalKm * 100, 2)} / 100 km` : '';
+            document.getElementById('anStatMediaMensalGasto').textContent = `R$ ${nf(mediaMensal, 2)}`;
+            document.getElementById('anStatMaiorDespesa').textContent = `R$ ${nf(maiorValor, 2)}`;
             document.getElementById('anStatMaiorDespesaDesc').textContent = maiorDesc;
 
             const elCompCusto = document.getElementById('anStatCustoTotalKmComp');
@@ -3040,7 +3218,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                 if (filtroAnaliseEstado.compararPeriodoAnterior && custoTotalKmAnt > 0) {
                     const diff = ((custoTotalKm - custoTotalKmAnt) / custoTotalKmAnt) * 100;
                     const cor = diff <= 0 ? 'text-emerald-400' : 'text-red-400';
-                    elCompCusto.innerHTML = `<span class="${cor}">${diff >= 0 ? '+' : ''}${diff.toFixed(1)}% vs anterior (R$ ${custoTotalKmAnt.toFixed(2)})</span>`;
+                    elCompCusto.innerHTML = `<span class="${cor}">${diff >= 0 ? '+' : ''}${nf(diff, 1)}% vs anterior (R$ ${nf(custoTotalKmAnt, 2)})</span>`;
                 } else elCompCusto.innerHTML = '';
             }
 
@@ -3131,23 +3309,23 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         <tbody class="divide-y divide-gray-800">
                             ${linhas.map(l => {
                                 const pct = totalDespesas > 0 ? (l.valor / totalDespesas) * 100 : 0;
-                                const cKm = kmRodados > 0 ? (l.valor / kmRodados) : 0;
+                                
                                 return `
                                     <tr>
                                         <td class="py-2.5 font-medium text-white flex items-center gap-2">
                                             <i class="fa-solid ${l.icone} ${l.cor}"></i> ${l.nome}
                                         </td>
-                                        <td class="py-2.5 text-gray-200 font-mono">R$ ${l.valor.toFixed(2)}</td>
-                                        <td class="py-2.5 text-gray-300 font-mono">${pct.toFixed(1)}%</td>
-                                        <td class="py-2.5 text-gray-400 font-mono">R$ ${cKm.toFixed(3)}</td>
+                                        <td class="py-2.5 text-gray-200 font-mono">R$ ${nf(l.valor, 2)}</td>
+                                        <td class="py-2.5 text-gray-300 font-mono">${nf(pct, 1)}%</td>
+                                        <td class="py-2.5 text-gray-500 font-mono" title="O custo por km é calculado só no total">—</td>
                                     </tr>
                                 `;
                             }).join('')}
                             <tr class="font-bold text-white bg-gray-800/40">
                                 <td class="py-2.5 px-1">TOTAL OPERACIONAL</td>
-                                <td class="py-2.5 text-emerald-400 font-mono">R$ ${totalDespesas.toFixed(2)}</td>
+                                <td class="py-2.5 text-emerald-400 font-mono">R$ ${nf(totalDespesas, 2)}</td>
                                 <td class="py-2.5 font-mono">100.0%</td>
-                                <td class="py-2.5 text-blue-300 font-mono">R$ ${custoTotalKm.toFixed(3)}</td>
+                                <td class="py-2.5 text-blue-300 font-mono">${reaisPorKm(custoTotalKm, 3)}</td>
                             </tr>
                         </tbody>
                     </table>
@@ -3200,7 +3378,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                                 <h4 class="font-extrabold text-sm text-white mt-1.5 flex items-center gap-2">
                                     <i class="fa-solid fa-gears text-emerald-400"></i> ${esc(plano.nome)}
                                 </h4>
-                                <p class="text-xs text-gray-400">Intervalo: cada ${plano.intervaloKm.toLocaleString()} km ou ${plano.intervaloMeses} meses</p>
+                                <p class="text-xs text-gray-400">Intervalo: cada ${plano.intervaloKm.toLocaleString('pt-BR')} km ou ${plano.intervaloMeses} meses</p>
                             </div>
                             <div class="flex gap-1">
                                 <button onclick="concluirManutencaoPreventiva(${plano.id})" class="bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-400 border border-emerald-500/40 text-xs px-2.5 py-1.5 rounded-lg font-bold transition">
@@ -3224,7 +3402,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-center text-xs">
                             <div class="bg-gray-800/60 p-2 rounded-lg border border-gray-700/50">
                                 <span class="text-gray-400 block text-[10px]">Restam em KM</span>
-                                <span class="font-bold ${st.kmRestantes < 0 ? 'text-red-400' : 'text-white'}">${st.kmRestantes.toLocaleString()} km</span>
+                                <span class="font-bold ${st.kmRestantes < 0 ? 'text-red-400' : 'text-white'}">${st.kmRestantes.toLocaleString('pt-BR')} km</span>
                             </div>
                             <div class="bg-gray-800/60 p-2 rounded-lg border border-gray-700/50">
                                 <span class="text-gray-400 block text-[10px]">Restam em Tempo</span>
@@ -3232,11 +3410,11 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                             </div>
                             <div class="bg-gray-800/60 p-2 rounded-lg border border-gray-700/50">
                                 <span class="text-gray-400 block text-[10px]">Próximo Odômetro</span>
-                                <span class="font-bold text-emerald-400">${st.proximaKm.toLocaleString()} km</span>
+                                <span class="font-bold text-emerald-400">${st.proximaKm.toLocaleString('pt-BR')} km</span>
                             </div>
                             <div class="bg-gray-800/60 p-2 rounded-lg border border-gray-700/50">
                                 <span class="text-gray-400 block text-[10px]">Previsão de Data</span>
-                                <span class="font-bold text-yellow-300">${st.proximaData}</span>
+                                <span class="font-bold text-yellow-300">${dataBR(st.proximaData)}</span>
                             </div>
                         </div>
                     </div>
@@ -3289,7 +3467,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                                 <i class="fa-solid fa-clock-rotate-left"></i> Intervenção Recorrente: "${esc(al.item)}"
                             </span>
                             <p class="text-gray-300 leading-relaxed">
-                                Realizado em <strong>${al.ant.data} (${al.ant.odometro.toLocaleString()} km)</strong> e repetido em <strong>${al.at.data} (${al.at.odometro.toLocaleString()} km)</strong> com apenas <strong>${al.diffKm.toLocaleString()} km</strong>.
+                                Realizado em <strong>${dataBR(al.ant.data)} (${al.ant.odometro.toLocaleString('pt-BR')} km)</strong> e repetido em <strong>${dataBR(al.at.data)} (${al.at.odometro.toLocaleString('pt-BR')} km)</strong> com apenas <strong>${al.diffKm.toLocaleString('pt-BR')} km</strong>.
                             </p>
                         </div>
                     `).join('');
@@ -3307,7 +3485,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                                 <span class="font-bold text-white">${i + 1}. ${esc(r.nomeOriginal)}</span>
                                 <span class="text-gray-400 block text-[10px]">${r.ocorrencias.length} intervenção(ões)</span>
                             </div>
-                            <span class="font-mono font-bold text-emerald-400">R$ ${r.valorTotal.toFixed(2)}</span>
+                            <span class="font-mono font-bold text-emerald-400">R$ ${nf(r.valorTotal, 2)}</span>
                         </div>
                     `).join('');
                 }
@@ -3334,7 +3512,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                 const custoCombKm = kmCiclos > 0 ? (ciclos.reduce((s, c) => s + c.valorConsumido, 0) / kmCiclos) : 0;
 
                 const totalGasto = abasts.reduce((s, a) => s + a.valorTotal, 0) + manuts.reduce((s, m) => s + (m.itens || []).reduce((acc, it) => acc + it.valor, 0), 0) + somaValor((db.despesasExtras || []).filter(d => ids.has(d.veiculoId)));
-                const custoTotalKm = kmCiclos > 0 ? (totalGasto / kmCiclos) : 0;
+                const custoTotalKm = custoTotalPorKm(ciclos);
 
                 return {
                     qtd: listaVeiculos.length,
@@ -3365,11 +3543,11 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                                 </div>
                             </div>
                             <div class="space-y-2 text-xs">
-                                <div class="flex justify-between"><span class="text-gray-400">Eficiência Média:</span><span class="font-bold text-white">${g.st.consumoMedio.toFixed(1)} ${g.un}</span></div>
-                                <div class="flex justify-between"><span class="text-gray-400">Custo Energia / km:</span><span class="font-bold text-yellow-300">R$ ${g.st.custoCombKm.toFixed(2)}</span></div>
-                                <div class="flex justify-between"><span class="text-gray-400">Custo Total Operacional / km:</span><span class="font-bold text-blue-300">R$ ${g.st.custoTotalKm.toFixed(2)}</span></div>
-                                <div class="flex justify-between"><span class="text-gray-400">Total Despesas Acumuladas:</span><span class="font-bold text-emerald-400">R$ ${g.st.totalGasto.toFixed(2)}</span></div>
-                                <div class="flex justify-between"><span class="text-gray-400">Freq. Média de Oficina:</span><span class="font-bold text-gray-200">${g.st.freqManutKm > 0 ? `cada ${g.st.freqManutKm.toLocaleString()} km` : '-'}</span></div>
+                                <div class="flex justify-between"><span class="text-gray-400">Eficiência Média:</span><span class="font-bold text-white">${nf(g.st.consumoMedio, 1)} ${g.un}</span></div>
+                                <div class="flex justify-between"><span class="text-gray-400">Custo Energia / km:</span><span class="font-bold text-yellow-300">${reaisPorKm(g.st.custoCombKm)}</span></div>
+                                <div class="flex justify-between"><span class="text-gray-400">Custo Total Operacional / km:</span><span class="font-bold text-blue-300">${reaisPorKm(g.st.custoTotalKm)}</span></div>
+                                <div class="flex justify-between"><span class="text-gray-400">Total Despesas Acumuladas:</span><span class="font-bold text-emerald-400">R$ ${nf(g.st.totalGasto, 2)}</span></div>
+                                <div class="flex justify-between"><span class="text-gray-400">Freq. Média de Oficina:</span><span class="font-bold text-gray-200">${g.st.freqManutKm > 0 ? `cada ${g.st.freqManutKm.toLocaleString('pt-BR')} km` : '-'}</span></div>
                             </div>
                         </div>
                     `).join('')}
@@ -3401,7 +3579,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         inconsistencias.push({
                             tipo: 'Possível Duplicidade',
                             veiculo: v.nome,
-                            detalhes: `${r.tipo} duplicado em ${r.data} às ${r.hora || '12:00'} no odômetro ${Number(r.odometro).toLocaleString()} km`
+                            detalhes: `${r.tipo} duplicado em ${dataBR(r.data)} às ${r.hora || '12:00'} no odômetro ${Number(r.odometro).toLocaleString('pt-BR')} km`
                         });
                     } else {
                         chavesVistas.add(chaveDup);
@@ -3411,7 +3589,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         inconsistencias.push({
                             tipo: 'Odômetro Regressivo',
                             veiculo: v.nome,
-                            detalhes: `${r.tipo} em ${r.data} (${Number(r.odometro).toLocaleString()} km) é menor que ${regs[i - 1].tipo} em ${regs[i - 1].data} (${Number(regs[i - 1].odometro).toLocaleString()} km)`
+                            detalhes: `${r.tipo} em ${dataBR(r.data)} (${Number(r.odometro).toLocaleString('pt-BR')} km) é menor que ${regs[i - 1].tipo} em ${regs[i - 1].data} (${Number(regs[i - 1].odometro).toLocaleString('pt-BR')} km)`
                         });
                     }
                 }
@@ -3423,14 +3601,14 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         inconsistencias.push({
                             tipo: 'Quantidade Zerada / Inválida',
                             veiculo: v.nome,
-                            detalhes: `${rotulo} em ${a.data} (${Number(a.odometro).toLocaleString()} km) possui quantidade ${a.litros} ${unQtd}`
+                            detalhes: `${rotulo} em ${dataBR(a.data)} (${Number(a.odometro).toLocaleString('pt-BR')} km) possui quantidade ${a.litros} ${unQtd}`
                         });
                     }
                     if (!(Number(a.valorTotal) > 0)) {
                         inconsistencias.push({
                             tipo: 'Valor Zerado / Inválido',
                             veiculo: v.nome,
-                            detalhes: `${rotulo} em ${a.data} (${Number(a.odometro).toLocaleString()} km) possui valor total R$ ${(Number(a.valorTotal) || 0).toFixed(2)}`
+                            detalhes: `${rotulo} em ${dataBR(a.data)} (${Number(a.odometro).toLocaleString('pt-BR')} km) possui valor total R$ ${nf((Number(a.valorTotal) || 0), 2)}`
                         });
                     }
                 });
@@ -3441,7 +3619,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         inconsistencias.push({
                             tipo: 'Manutenção Sem Custo / Zerada',
                             veiculo: v.nome,
-                            detalhes: `Manutenção em ${m.data} (${Number(m.odometro).toLocaleString()} km) soma R$ ${somaItens.toFixed(2)}`
+                            detalhes: `Manutenção em ${dataBR(m.data)} (${Number(m.odometro).toLocaleString('pt-BR')} km) soma R$ ${nf(somaItens, 2)}`
                         });
                     }
                 });
@@ -3559,7 +3737,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             const veiculo = db.veiculos.find(v => v.id === plano.veiculoId);
             if (!veiculo) return;
 
-            if (confirm(`Registrar que "${plano.nome}" foi realizado hoje (${veiculo.odometro.toLocaleString()} km)?`)) {
+            if (confirm(`Registrar que "${plano.nome}" foi realizado hoje (${veiculo.odometro.toLocaleString('pt-BR')} km)?`)) {
                 plano.kmUltima = veiculo.odometro;
                 plano.dataUltima = dataLocalISO();
 
@@ -3670,10 +3848,10 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                                 return `
                                     <div class="bg-gray-800 p-2.5 rounded-lg border border-gray-700/60 flex justify-between items-center">
                                         <div>
-                                            <span class="font-bold text-white">${esc(a.data)} às ${esc(a.hora || '12:00')}</span> • <span class="text-gray-300">${a.odometro.toLocaleString()} km</span> • <span class="text-emerald-400 font-mono">${a.litros} ${un}</span>
+                                            <span class="font-bold text-white">${dataBR(a.data)} às ${esc(a.hora || '12:00')}</span> • <span class="text-gray-300">${a.odometro.toLocaleString('pt-BR')} km</span> • <span class="text-emerald-400 font-mono">${a.litros} ${un}</span>
                                             <span class="text-gray-400 block text-[11px]">${esc(a.posto || 'Local não especificado')} (${a.tanqueCheio !== false ? 'Completo' : 'Parcial'})</span>
                                         </div>
-                                        <span class="font-mono font-bold text-white">R$ ${a.valorTotal.toFixed(2)}</span>
+                                        <span class="font-mono font-bold text-white">R$ ${nf(a.valorTotal, 2)}</span>
                                     </div>
                                 `;
                             }).join('') || '<p class="text-gray-500 py-1">Nenhum registro.</p>'}
@@ -3684,14 +3862,14 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         <div class="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                             ${manuts.map(m => {
                                 const soma = (m.itens || []).reduce((s, it) => s + it.valor, 0);
-                                const itensStr = (m.itens || []).map(it => `${it.nome} (R$ ${it.valor.toFixed(2)})`).join(', ');
+                                const itensStr = (m.itens || []).map(it => `${it.nome} (R$ ${nf(it.valor, 2)})`).join(', ');
                                 return `
                                     <div class="bg-gray-800 p-2.5 rounded-lg border border-gray-700/60 flex justify-between items-center">
                                         <div>
-                                            <span class="font-bold text-white">${esc(m.data)}</span> • <span class="text-gray-300">${m.odometro.toLocaleString()} km</span> • <span class="text-blue-300">${esc(m.oficina)}</span>
+                                            <span class="font-bold text-white">${dataBR(m.data)}</span> • <span class="text-gray-300">${m.odometro.toLocaleString('pt-BR')} km</span> • <span class="text-blue-300">${esc(m.oficina)}</span>
                                             <span class="text-gray-400 block text-[11px]">${esc(itensStr)}</span>
                                         </div>
-                                        <span class="font-mono font-bold text-white">R$ ${soma.toFixed(2)}</span>
+                                        <span class="font-mono font-bold text-white">R$ ${nf(soma, 2)}</span>
                                     </div>
                                 `;
                             }).join('') || '<p class="text-gray-500 py-1">Nenhuma manutenção.</p>'}
@@ -3826,7 +4004,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                 </div>
             `).join('');
 
-            resumo.textContent = `${passaram}/${resultados.length} cenários aprovados (${(t1 - t0).toFixed(1)} ms)`;
+            resumo.textContent = `${passaram}/${resultados.length} cenários aprovados (${nf((t1 - t0), 1)} ms)`;
             resumo.className = passaram === resultados.length ? "text-xs text-emerald-400 font-mono font-bold" : "text-xs text-red-400 font-mono font-bold";
         }
 
@@ -3847,7 +4025,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                     if (diff <= margemKm) {
                         alertasVisiveis.push({
                             texto: av.titulo,
-                            detalhe: diff < 0 ? `Vencido há ${Math.abs(diff).toLocaleString()} km` : `Vence em ${diff.toLocaleString()} km (${limiteKm.toLocaleString()} km)`,
+                            detalhe: diff < 0 ? `Vencido há ${Math.abs(diff).toLocaleString('pt-BR')} km` : `Vence em ${diff.toLocaleString('pt-BR')} km (${limiteKm.toLocaleString('pt-BR')} km)`,
                             critico: diff < 0
                         });
                     }
@@ -3905,8 +4083,12 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                 if (dias > 0) intervalosDias.push(dias);
             }
             const ultimo = ordenados[ordenados.length - 1];
-            const mediaKm = distancias.length ? Math.round(distancias.reduce((a, b) => a + b, 0) / distancias.length) : 300;
-            const mediaDias = intervalosDias.length ? Math.round(intervalosDias.reduce((a, b) => a + b, 0) / intervalosDias.length) : 15;
+            if (distancias.length < 2 || intervalosDias.length < 2) {
+                card.textContent = `Dados insuficientes: registre pelo menos 3 ${isEv ? 'recargas' : 'abastecimentos'}, em dias e quilometragens diferentes.`;
+                return;
+            }
+            const mediaKm = Math.round(distancias.reduce((a, b) => a + b, 0) / distancias.length);
+            const mediaDias = Math.round(intervalosDias.reduce((a, b) => a + b, 0) / intervalosDias.length);
             const kmPrevisto = ultimo.odometro + mediaKm;
             const kmRestante = kmPrevisto - odometroAtual;
 
@@ -3917,8 +4099,9 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             card.innerHTML = `
                 <div class="flex flex-wrap justify-between gap-2 pt-1">
                     <div><span class="text-gray-400">Autonomia média ciclo:</span> <strong class="text-white">${mediaKm} km</strong></div>
-                    <div><span class="text-gray-400">Odômetro estimado:</span> <strong class="text-emerald-400">${kmPrevisto.toLocaleString()} km</strong> (${kmRestante > 0 ? 'faltam ' + kmRestante + ' km' : `já hora de ${palavraEvento}`})</div>
-                    <div><span class="text-gray-400">Data estimada:</span> <strong class="text-yellow-300">${dataLocalISO(dataUltima)}</strong></div>
+                    <div><span class="text-gray-400">Odômetro estimado:</span> <strong class="text-emerald-400">${kmPrevisto.toLocaleString('pt-BR')} km</strong> (${kmRestante > 0 ? 'faltam ' + kmRestante + ' km' : `já hora de ${palavraEvento}`})</div>
+                    <div><span class="text-gray-400">Data estimada:</span> <strong class="text-yellow-300">${dataBR(dataLocalISO(dataUltima))}</strong></div>
+                    <div class="text-gray-500">Média de ${distancias.length} intervalos registrados.</div>
                 </div>
             `;
         }
@@ -3938,7 +4121,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             } else {
                 listaAbast.innerHTML = [...abastsOrdenados].reverse().map(a => {
                     const ciclo = mapaCiclos.get(a.id);
-                    const precoUnitario = a.litros > 0 ? (a.valorTotal / a.litros).toFixed(3) : '0.00';
+                    const precoUnitario = a.litros > 0 ? nf(a.valorTotal / a.litros, 3) : '0,00';
                     const isCheio = a.tanqueCheio !== false;
                     const tipoEnergiaLabel = isEv
                         ? (a.combustivel === 'recarga_dc' ? 'DC Rápida' : a.combustivel === 'recarga_gratuita' ? 'Gratuita' : 'AC Lenta')
@@ -3951,15 +4134,15 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         <div class="bg-gray-900 border border-gray-800 p-4 rounded-xl flex justify-between items-center gap-2 shadow">
                             <div class="space-y-1">
                                 <div class="flex items-center gap-2 flex-wrap">
-                                    <span class="text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">${esc(a.data)} às ${esc(a.hora || '12:00')}</span>
-                                    <span class="text-xs text-gray-300 font-semibold">${a.odometro.toLocaleString()} km</span>
+                                    <span class="text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">${dataBR(a.data)} às ${esc(a.hora || '12:00')}</span>
+                                    <span class="text-xs text-gray-300 font-semibold">${a.odometro.toLocaleString('pt-BR')} km</span>
                                     ${!isCheio ? `<span class="text-[10px] bg-yellow-500/20 text-yellow-400 px-1.5 py-0.5 rounded">${isEv ? 'Recarga Parcial' : 'Parcial'}</span>` : ''}
                                     ${tipoEnergiaLabel ? `<span class="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded">${tipoEnergiaLabel}</span>` : ''}
                                     ${socBadge}
-                                    ${ciclo ? `<span class="text-xs font-bold text-blue-400"><i class="fa-solid fa-gauge-high"></i> ${ciclo.kmPorLitro.toFixed(1)} ${unCons}</span>` : ''}
+                                    ${ciclo ? `<span class="text-xs font-bold text-blue-400"><i class="fa-solid fa-gauge-high"></i> ${nf(ciclo.kmPorLitro, 1)} ${unCons}</span>` : ''}
                                 </div>
                                 <p class="text-sm font-bold text-white">${esc(a.posto || (isEv ? 'Ponto de Recarga' : 'Posto não especificado'))}</p>
-                                <p class="text-xs text-gray-400">${a.litros} ${unQtd} • R$ ${precoUnitario}/${unQtd} • Total: <strong class="text-gray-200">R$ ${a.valorTotal.toFixed(2)}</strong></p>
+                                <p class="text-xs text-gray-400">${a.litros} ${unQtd} • R$ ${precoUnitario}/${unQtd} • Total: <strong class="text-gray-200">R$ ${nf(a.valorTotal, 2)}</strong></p>
                             </div>
                             <div class="flex gap-2">
                                 <button onclick="abrirModalAbastecimento(${a.id})" class="text-gray-400 hover:text-white p-2"><i class="fa-solid fa-pen"></i></button>
@@ -3981,8 +4164,8 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                             <div class="flex justify-between items-start">
                                 <div>
                                     <div class="flex items-center gap-2">
-                                        <span class="text-xs font-bold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded">${esc(m.data)} às ${esc(m.hora || '12:00')}</span>
-                                        <span class="text-xs text-gray-300 font-semibold">${m.odometro.toLocaleString()} km</span>
+                                        <span class="text-xs font-bold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded">${dataBR(m.data)} às ${esc(m.hora || '12:00')}</span>
+                                        <span class="text-xs text-gray-300 font-semibold">${m.odometro.toLocaleString('pt-BR')} km</span>
                                         <span class="text-[10px] uppercase font-mono bg-gray-800 text-gray-300 px-1.5 py-0.5 rounded">${esc(m.categoria || 'preventiva')}</span>
                                     </div>
                                     <p class="text-sm font-bold text-white mt-1">${esc(m.oficina)}</p>
@@ -3993,9 +4176,9 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                                 </div>
                             </div>
                             <ul class="text-xs text-gray-400 space-y-1 border-t border-gray-800 pt-2">
-                                ${(m.itens || []).map(i => `<li class="flex justify-between"><span>• ${esc(i.nome)}</span><span class="text-gray-300">R$ ${i.valor.toFixed(2)}</span></li>`).join('')}
+                                ${(m.itens || []).map(i => `<li class="flex justify-between"><span>• ${esc(i.nome)}</span><span class="text-gray-300">R$ ${nf(i.valor, 2)}</span></li>`).join('')}
                             </ul>
-                            <div class="text-right text-xs font-bold text-emerald-400 pt-1">Total: R$ ${total.toFixed(2)}</div>
+                            <div class="text-right text-xs font-bold text-emerald-400 pt-1">Total: R$ ${nf(total, 2)}</div>
                         </div>
                     `;
                 }).join('');
@@ -4041,7 +4224,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                                 ${isEv ? '<span class="text-[10px] bg-cyan-500/20 text-cyan-300 px-1.5 py-0.5 rounded font-mono">EV ⚡</span>' : ''}
                                 ${v.id === db.veiculoAtivoId ? '<span class="text-[10px] bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded">ATIVO</span>' : ''}
                             </p>
-                            <p class="text-xs text-gray-400">${esc(v.modelo)} • ${esc(v.placa)} • ${v.odometro.toLocaleString()} km${isEv && v.capacidadeBateria ? ` • ${v.capacidadeBateria} kWh` : ''}</p>
+                            <p class="text-xs text-gray-400">${esc(v.modelo)} • ${esc(v.placa)} • ${v.odometro.toLocaleString('pt-BR')} km${isEv && v.capacidadeBateria ? ` • ${v.capacidadeBateria} kWh` : ''}</p>
                         </div>
                         <div class="flex gap-1.5">
                             <button onclick="abrirModalVeiculo(${v.id})" class="text-gray-300 hover:text-white bg-gray-700/60 p-2 rounded-lg"><i class="fa-solid fa-pen"></i></button>
@@ -4317,18 +4500,23 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                         ${selectTipoHtml}
                     </div>
                     ${socCamposHtml}
+                    ${isEv ? '' : `<div>
+                        <button type="button" id="btnLerCupom" onclick="document.getElementById('inpFotoCupom').click()" class="w-full bg-gray-800 text-emerald-400 border border-emerald-500/50 font-bold rounded-lg p-2.5"><i class="fa-solid fa-camera"></i> Ler cupom por foto</button>
+                        <input id="inpFotoCupom" type="file" accept="image/*" class="hidden" onchange="lerCupom(this)">
+                    </div>`}
+                    <div id="avisoCupom" role="status"></div>
                     <div class="grid grid-cols-3 gap-2">
                         <div>
                             <label class="text-gray-400 block mb-1">${isEv ? 'Energia (kWh):' : 'Litros:'}</label>
-                            <input id="inpAbastLitros" type="number" step="0.01" oninput="recalcularValoresAbast('litros')" value="${a.litros}" class="w-full bg-gray-800 border border-gray-700 rounded-lg p-2.5 text-white">
+                            <input id="inpAbastLitros" type="number" step="0.01" oninput="editarValorAbast('litros')" value="${a.litros}" class="w-full bg-gray-800 border border-gray-700 rounded-lg p-2.5 text-white">
                         </div>
                         <div>
                             <label class="text-gray-400 block mb-1">${isEv ? 'Tarifa (R$/kWh):' : 'Preço (R$/L):'}</label>
-                            <input id="inpAbastPreco" type="number" step="0.001" oninput="recalcularValoresAbast('preco')" value="${precoInicial}" class="w-full bg-gray-800 border border-gray-700 rounded-lg p-2.5 text-white">
+                            <input id="inpAbastPreco" type="number" step="0.001" oninput="editarValorAbast('preco')" value="${precoInicial}" class="w-full bg-gray-800 border border-gray-700 rounded-lg p-2.5 text-white">
                         </div>
                         <div>
                             <label class="text-gray-400 block mb-1">Valor Total (R$):</label>
-                            <input id="inpAbastTotal" type="number" step="0.01" oninput="recalcularValoresAbast('total')" value="${a.valorTotal}" class="w-full bg-gray-800 border border-gray-700 rounded-lg p-2.5 text-white">
+                            <input id="inpAbastTotal" type="number" step="0.01" oninput="editarValorAbast('total')" value="${a.valorTotal}" class="w-full bg-gray-800 border border-gray-700 rounded-lg p-2.5 text-white">
                         </div>
                     </div>
                     <div>
@@ -4356,6 +4544,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                     alert(isEv ? "Preencha energia (kWh), valor e odômetro válidos." : "Preencha litros, valor e odômetro válidos.");
                     return;
                 }
+                if (!conferirAbast() && !confirm('Litros × preço não bate com o total. Salvar mesmo assim?')) return;
 
                 const novo = {
                     id: id || Date.now(),
@@ -4602,7 +4791,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                     <tr><th>Data</th><th>Odômetro</th><th>Oficina</th><th>Categoria</th><th>Serviços/Itens</th><th>Total</th></tr>
                     ${manuts.map(m => {
                         const soma = (m.itens || []).reduce((s, i) => s + i.valor, 0);
-                        const itensStr = (m.itens || []).map(i => `${i.nome} (${i.valor.toFixed(2)})`).join('; ');
+                        const itensStr = (m.itens || []).map(i => `${i.nome} (${nf(i.valor, 2)})`).join('; ');
                         return `<tr><td>${esc(m.data)}</td><td>${m.odometro}</td><td>${esc(m.oficina)}</td><td>${esc(m.categoria || 'preventiva')}</td><td>${esc(itensStr)}</td><td>${soma.toFixed(2)}</td></tr>`;
                     }).join('')}
                 </table>
@@ -4614,7 +4803,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                 <h3>DESPESAS, RECEITAS, PERCURSOS E LEITURAS</h3>
                 <table border="1">
                     <tr><th>Tipo</th><th>Data</th><th>Odômetro</th><th>Descrição</th><th>Valor</th></tr>
-                    ${registrosHistorico(v).filter(r => ['despesa', 'receita', 'percurso', 'odometro'].includes(r.tipo)).map(r => `<tr><td>${TIPOS_LANC[r.tipo].nome}</td><td>${esc(r.data)}</td><td>${r.odometro || ''}</td><td>${esc(r.titulo)} ${esc(r.detalhe)}</td><td>${Math.abs(r.valor).toFixed(2)}</td></tr>`).join('')}
+                    ${registrosHistorico(v).filter(r => ['despesa', 'receita', 'percurso', 'odometro'].includes(r.tipo)).map(r => `<tr><td>${TIPOS_LANC[r.tipo].nome}</td><td>${esc(r.data)}</td><td>${r.odometro || ''}</td><td>${esc(r.titulo)} ${esc(r.detalhe)}</td><td>${nf(Math.abs(r.valor), 2)}</td></tr>`).join('')}
                 </table><br>
             `;
         }
@@ -5021,7 +5210,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                 const cm = ciclos.filter(c => String(c.data).slice(0, 7) === m);
                 const km = cm.reduce((s, c) => s + c.kmPercorrido, 0), qtd = cm.reduce((s, c) => s + c.litrosConsumidos, 0);
                 const extra = isTrabalho(v) || receita ? ` • Receita <span class="ds-ok">${brl(receita)}</span> • Saldo <span class="${receita - custo < 0 ? 'ds-vencido' : 'ds-ok'}">${brl(receita - custo)}</span>` : '';
-                return `<div class="ds-mes"><strong>${nomeMes(m)}</strong><br>Custo ${brl(custo)}${qtd ? ` • ${km.toLocaleString('pt-BR')} km • ${(km / qtd).toFixed(1)} ${getUnidadeConsumo(v)}` : ''}${extra}</div>
+                return `<div class="ds-mes"><strong>${nomeMes(m)}</strong><br>Custo ${brl(custo)}${qtd ? ` • ${km.toLocaleString('pt-BR')} km • ${nf((km / qtd), 1)} ${getUnidadeConsumo(v)}` : ''}${extra}</div>
                 <div class="ds-linha">${lista.filter(i => i.data.slice(0, 7) === m).map(i => `
                     <div class="ds-card">${icoHTML(TIPOS_LANC[i.tipo].icone, TIPOS_LANC[i.tipo].cor)}
                         <div class="ds-txt"><strong>${esc(i.titulo)}</strong><span class="ds-sub">${dataBR(i.data)}${i.odometro ? ` • ${i.odometro.toLocaleString('pt-BR')} km` : ''}${i.detalhe ? ` • ${esc(i.detalhe)}` : ''}</span>
