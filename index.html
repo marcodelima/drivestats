@@ -1950,6 +1950,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
             const marca = document.getElementById('inpAbastLitros');
             let leitor;
             botao.disabled = true;
+                document.getElementById('btnGaleriaCupom').disabled = true;
             try {
                 dizer('Preparando o leitor (na primeira vez baixa alguns MB)...');
                 await carregarTesseract();
@@ -1983,6 +1984,7 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                 dizer(location.protocol === 'file:' ? 'A leitura por foto só funciona no site publicado (https).' : 'Não foi possível ler o cupom. Verifique a conexão e a pasta vendor/tesseract, ou digite os valores.');
             } finally {
                 botao.disabled = false;
+                document.getElementById('btnGaleriaCupom').disabled = false;
                 if (leitor) leitor.terminate();
             }
         }
@@ -4501,7 +4503,12 @@ function _slicedToArray(n,t){return _arrayWithHoles(n)||_iterableToArrayLimit(n,
                     </div>
                     ${socCamposHtml}
                     ${isEv ? '' : `<div>
-                        <button type="button" id="btnLerCupom" onclick="document.getElementById('inpFotoCupom').click()" class="w-full bg-gray-800 text-emerald-400 border border-emerald-500/50 font-bold rounded-lg p-2.5"><i class="fa-solid fa-camera"></i> Ler cupom por foto</button>
+                        <p class="text-gray-400 mb-1">Ler cupom por foto:</p>
+                        <div class="grid grid-cols-2 gap-2">
+                            <button type="button" id="btnLerCupom" onclick="document.getElementById('inpCameraCupom').click()" class="bg-gray-800 text-emerald-400 border border-emerald-500/50 font-bold rounded-lg p-2.5"><i class="fa-solid fa-camera"></i> Tirar foto</button>
+                            <button type="button" id="btnGaleriaCupom" onclick="document.getElementById('inpFotoCupom').click()" class="bg-gray-800 text-emerald-400 border border-emerald-500/50 font-bold rounded-lg p-2.5"><i class="fa-solid fa-image"></i> Da galeria</button>
+                        </div>
+                        <input id="inpCameraCupom" type="file" accept="image/*" capture="environment" class="hidden" onchange="lerCupom(this)">
                         <input id="inpFotoCupom" type="file" accept="image/*" class="hidden" onchange="lerCupom(this)">
                     </div>`}
                     <div id="avisoCupom" role="status"></div>
